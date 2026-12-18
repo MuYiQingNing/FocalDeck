@@ -38,12 +38,6 @@
       "all_frames": false,
       "run_at": "document_start",
       "js": [
-        "src/content/icons.js",
-        "src/content/selector.js",
-        "src/content/isolator.js",
-        "src/content/picker.js",
-        "src/content/overlay-ui.js",
-        "src/content/media-player.js",
         "src/content/page-entry.js"
       ]
     }

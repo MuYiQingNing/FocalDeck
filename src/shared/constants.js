@@ -66,6 +66,7 @@ export const MESSAGE_TYPES = Object.freeze({
   CHECK_DUPLICATE: 'bg:checkDuplicate',
   INJECT_FRAMES: 'bg:injectFrames',
   INJECT_PLAYER: 'bg:injectPlayer',
+  ENSURE_RUNTIME: 'bg:ensureRuntime',
   WINDOW_MINIMIZE: 'bg:windowMinimize',
   WINDOW_RESTORE: 'bg:windowRestore',
 

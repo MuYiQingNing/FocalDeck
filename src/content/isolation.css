@@ -12,7 +12,8 @@ html.focal-stage-root {
   overflow: hidden !important;
 }
 
-.focal-stage-hidden {
+.focal-stage-hidden,
+html.focal-stage-root .focal-stage-ancestor > :not(.focal-stage-ancestor):not(.focal-stage-target):not([data-focal-ui]):not(script):not(link):not(style) {
   display: none !important;
   visibility: hidden !important;
   max-width: 0 !important;

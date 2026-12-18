@@ -4,10 +4,11 @@
   const PLAYER_STYLES = `
     :host {
       all: initial;
+      contain: layout style;
       --ink: #f8fafc;
       --muted: rgba(248, 250, 252, 0.62);
-      --panel: rgba(12, 12, 16, 0.90);
-      --panel-elev: rgba(20, 20, 27, 0.94);
+      --panel: rgba(12, 12, 16, 0.94);
+      --panel-elev: rgba(20, 20, 27, 0.95);
       --line: rgba(255, 255, 255, 0.12);
       --accent: #f43f5e;
       --accent-strong: #e11d48;
@@ -34,8 +35,8 @@
       border-radius: 14px;
       border: 1px solid var(--line);
       background: var(--panel);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
       z-index: 2147483645;
       transform: translateY(calc(100% + 20px));
@@ -98,7 +99,10 @@
       top: 0;
       left: 0;
       bottom: 0;
-      width: 0;
+      width: 100%;
+      transform: scaleX(0);
+      transform-origin: left center;
+      will-change: transform;
       background: linear-gradient(90deg, var(--accent-strong) 0%, var(--accent-bright) 100%);
       pointer-events: none;
     }
@@ -243,8 +247,8 @@
       border-radius: 14px;
       border: 1px solid rgba(244, 63, 94, 0.36);
       background: var(--panel-elev);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
       color: var(--ink);
       box-shadow: 0 16px 38px rgba(0, 0, 0, 0.58);
       z-index: 2147483646;
@@ -441,6 +445,11 @@
       this._lastMoveTs = 0;
       this._lastTimeTs = 0;
       this._lastProgressTs = 0;
+      this._lastCurText = '';
+      this._lastDurText = '';
+      this._lastBufferedSig = '';
+      this._lastPaused = null;
+      this._lastMuted = null;
 
       this._fx = this._defaultFx();
       this._bindHandlers();
@@ -533,7 +542,6 @@
       this._updateTime();
       this._updateBuffered();
       this.setFullscreenIcon(Boolean(document.fullscreenElement));
-      this.refreshPreviewGeometry();
       return true;
     }
 
@@ -582,6 +590,11 @@
       this._activeFxTab = 'color';
       this._isRemoteFullscreen = false;
       this._draggingViewport = false;
+      this._lastCurText = '';
+      this._lastDurText = '';
+      this._lastBufferedSig = '';
+      this._lastPaused = null;
+      this._lastMuted = null;
       this.active = false;
     }
 
@@ -626,6 +639,45 @@
         </div>
       `;
 
+      shadow.appendChild(bar);
+      document.body.appendChild(host);
+
+      this._host = host;
+      this._shadow = shadow;
+      this._bar = bar;
+      this._filtersWin = null;
+
+      const q = (sel) => bar.querySelector(sel);
+      this._els = {
+        progressArea: q('.progress-area'),
+        bufLayer: q('.buf-layer'),
+        progressFill: q('.progress-fill'),
+        progressTip: q('.progress-tip'),
+        playBtn: q('[data-act="play"]'),
+        spinner: q('.spinner'),
+        timeReadout: q('.time-readout'),
+        curTime: q('.cur'),
+        durTime: q('.dur'),
+        muteBtn: q('[data-act="mute"]'),
+        volSlider: q('.vol-slider'),
+        speedVal: q('.speed-val'),
+        filtersBtn: q('[data-act="filters"]'),
+        pipBtn: q('[data-act="pip"]'),
+        fullBtn: q('[data-act="fullscreen"]'),
+        fxInputs: {},
+        fxVals: {}
+      };
+
+      if (!document.pictureInPictureEnabled) {
+        this._els.pipBtn.hidden = true;
+      }
+
+      this._wireUiEvents();
+      this._scheduleAutoHide();
+    }
+
+    _ensureFiltersUi() {
+      if (this._filtersWin || !this._shadow) return;
       const filters = document.createElement('div');
       filters.className = 'filters';
       filters.hidden = true;
@@ -653,62 +705,63 @@
         </div>
       `;
 
-      shadow.append(bar, filters);
-      document.body.appendChild(host);
-
-      this._host = host;
-      this._shadow = shadow;
-      this._bar = bar;
+      this._shadow.appendChild(filters);
       this._filtersWin = filters;
 
-      const q = (sel) => shadow.querySelector(sel);
-      this._els = {
-        progressArea: q('.progress-area'),
-        bufLayer: q('.buf-layer'),
-        progressFill: q('.progress-fill'),
-        progressTip: q('.progress-tip'),
-        playBtn: q('[data-act="play"]'),
-        spinner: q('.spinner'),
-        timeReadout: q('.time-readout'),
-        curTime: q('.cur'),
-        durTime: q('.dur'),
-        muteBtn: q('[data-act="mute"]'),
-        volSlider: q('.vol-slider'),
-        speedVal: q('.speed-val'),
-        filtersBtn: q('[data-act="filters"]'),
-        pipBtn: q('[data-act="pip"]'),
-        fullBtn: q('[data-act="fullscreen"]'),
-        tabColor: q('[data-fxtab="color"]'),
-        tabFrame: q('[data-fxtab="frame"]'),
-        pageColor: q('.page-color'),
-        pageFrame: q('.page-frame'),
-        previewBox: q('.preview-box'),
-        previewCanvas: q('.preview-canvas'),
-        previewViewport: q('.preview-viewport'),
-        fxInputs: {
-          saturate: q('[data-fx="saturate"]'),
-          brightness: q('[data-fx="brightness"]'),
-          contrast: q('[data-fx="contrast"]'),
-          blur: q('[data-fx="blur"]'),
-          rotate: q('[data-fx="rotate"]'),
-          zoom: q('[data-fx="zoom"]')
-        },
-        fxVals: {
-          saturate: q('[data-fxval="saturate"]'),
-          brightness: q('[data-fxval="brightness"]'),
-          contrast: q('[data-fxval="contrast"]'),
-          blur: q('[data-fxval="blur"]'),
-          rotate: q('[data-fxval="rotate"]'),
-          zoom: q('[data-fxval="zoom"]')
-        }
+      const q = (sel) => filters.querySelector(sel);
+      this._els.tabColor = q('[data-fxtab="color"]');
+      this._els.tabFrame = q('[data-fxtab="frame"]');
+      this._els.pageColor = q('.page-color');
+      this._els.pageFrame = q('.page-frame');
+      this._els.previewBox = q('.preview-box');
+      this._els.previewCanvas = q('.preview-canvas');
+      this._els.previewViewport = q('.preview-viewport');
+      this._els.fxInputs = {
+        saturate: q('[data-fx="saturate"]'),
+        brightness: q('[data-fx="brightness"]'),
+        contrast: q('[data-fx="contrast"]'),
+        blur: q('[data-fx="blur"]'),
+        rotate: q('[data-fx="rotate"]'),
+        zoom: q('[data-fx="zoom"]')
+      };
+      this._els.fxVals = {
+        saturate: q('[data-fxval="saturate"]'),
+        brightness: q('[data-fxval="brightness"]'),
+        contrast: q('[data-fxval="contrast"]'),
+        blur: q('[data-fxval="blur"]'),
+        rotate: q('[data-fxval="rotate"]'),
+        zoom: q('[data-fxval="zoom"]')
       };
 
-      if (!document.pictureInPictureEnabled) {
-        this._els.pipBtn.hidden = true;
+      for (const [key, input] of Object.entries(this._els.fxInputs)) {
+        const applyVal = (next) => {
+          this._fx[key] = next;
+          if (this._els.fxVals[key]) {
+            this._els.fxVals[key].textContent = formatFxReadout(key, next);
+          }
+          if (key === 'zoom') this._updateViewportGeometry();
+          this._applyFiltersToVideo();
+        };
+        input.addEventListener('input', () => applyVal(parseFloat(input.value)));
+        input.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          const step = parseFloat(input.step) || 0.1;
+          const min = parseFloat(input.min);
+          const max = parseFloat(input.max);
+          const next = Math.min(max, Math.max(min, Math.round((parseFloat(input.value) + (e.deltaY < 0 ? step : -step)) * 1000) / 1000));
+          input.value = String(next);
+          applyVal(next);
+        }, { passive: false });
       }
 
-      this._wireUiEvents();
-      this._scheduleAutoHide();
+      this._els.previewViewport.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        this._draggingViewport = true;
+      });
+      this._els.previewBox.addEventListener('mousemove', (e) => {
+        if (!this._draggingViewport || this._fx.zoom <= 1) return;
+        this._panBy(e.movementX, e.movementY);
+      });
     }
 
     _wireUiEvents() {
@@ -768,36 +821,6 @@
         const v = Math.min(1, Math.max(0, parseFloat(this._els.volSlider.value) || 0));
         this.video.volume = v;
         if (v > 0 && this.video.muted) this.video.muted = false;
-      });
-
-      for (const [key, input] of Object.entries(this._els.fxInputs)) {
-        const applyVal = (next) => {
-          this._fx[key] = next;
-          if (this._els.fxVals[key]) {
-            this._els.fxVals[key].textContent = formatFxReadout(key, next);
-          }
-          if (key === 'zoom') this._updateViewportGeometry();
-          this._applyFiltersToVideo();
-        };
-        input.addEventListener('input', () => applyVal(parseFloat(input.value)));
-        input.addEventListener('wheel', (e) => {
-          e.preventDefault();
-          const step = parseFloat(input.step) || 0.1;
-          const min = parseFloat(input.min);
-          const max = parseFloat(input.max);
-          const next = Math.min(max, Math.max(min, Math.round((parseFloat(input.value) + (e.deltaY < 0 ? step : -step)) * 1000) / 1000));
-          input.value = String(next);
-          applyVal(next);
-        }, { passive: false });
-      }
-
-      this._els.previewViewport.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        this._draggingViewport = true;
-      });
-      this._els.previewBox.addEventListener('mousemove', (e) => {
-        if (!this._draggingViewport || this._fx.zoom <= 1) return;
-        this._panBy(e.movementX, e.movementY);
       });
     }
 
@@ -973,9 +996,12 @@
 
     _syncPlayState() {
       if (!this._els.playBtn || !this.video) return;
-      const paused = this.video.paused;
-      this._els.playBtn.innerHTML = ns.renderIcon(paused ? 'play' : 'pause', 16);
-      this._els.playBtn.setAttribute('aria-label', paused ? msg('playerPlay', 'Play') : msg('playerPause', 'Pause'));
+      const paused = Boolean(this.video.paused);
+      if (this._lastPaused !== paused) {
+        this._lastPaused = paused;
+        this._els.playBtn.innerHTML = ns.renderIcon(paused ? 'play' : 'pause', 16);
+        this._els.playBtn.setAttribute('aria-label', paused ? msg('playerPlay', 'Play') : msg('playerPause', 'Pause'));
+      }
       if (!paused && this._filtersOpen && this._activeFxTab === 'frame') {
         this._startPreviewLoop();
       }
@@ -984,7 +1010,10 @@
     _syncVolumeFromVideo() {
       if (!this.video || !this._els.muteBtn) return;
       const muted = Boolean(this.video.muted) || this.video.volume === 0;
-      this._els.muteBtn.innerHTML = ns.renderIcon(muted ? 'volumeOff' : 'volumeOn', 16);
+      if (this._lastMuted !== muted) {
+        this._lastMuted = muted;
+        this._els.muteBtn.innerHTML = ns.renderIcon(muted ? 'volumeOff' : 'volumeOn', 16);
+      }
       this._els.muteBtn.setAttribute('aria-pressed', String(Boolean(this.video.muted)));
       if (this._els.volSlider && Number.isFinite(this.video.volume)) {
         this._els.volSlider.value = String(this.video.volume);
@@ -1004,10 +1033,18 @@
       const dur = this.video.duration;
       const cur = this.video.currentTime;
       const ratio = Number.isFinite(dur) && dur > 0 ? Math.min(1, Math.max(0, cur / dur)) : 0;
-      this._els.progressFill.style.width = `${(ratio * 100).toFixed(2)}%`;
+      this._els.progressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
       this._els.progressArea.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
-      this._els.curTime.textContent = formatDuration(cur);
-      this._els.durTime.textContent = ` / ${Number.isFinite(dur) ? formatDuration(dur) : '--:--'}`;
+      const curText = formatDuration(cur);
+      if (this._lastCurText !== curText) {
+        this._lastCurText = curText;
+        this._els.curTime.textContent = curText;
+      }
+      const durText = ` / ${Number.isFinite(dur) ? formatDuration(dur) : '--:--'}`;
+      if (this._lastDurText !== durText) {
+        this._lastDurText = durText;
+        this._els.durTime.textContent = durText;
+      }
     }
 
     _updateBuffered(e) {
@@ -1016,8 +1053,15 @@
       if (!this.video || !this._els.bufLayer) return;
       const dur = this.video.duration;
       if (!Number.isFinite(dur) || dur <= 0) return;
+      const len = this.video.buffered.length;
+      let sig = `${dur.toFixed(1)}|${len}`;
+      for (let i = 0; i < len; i++) {
+        sig += `|${this.video.buffered.start(i).toFixed(1)}:${this.video.buffered.end(i).toFixed(1)}`;
+      }
+      if (sig === this._lastBufferedSig) return;
+      this._lastBufferedSig = sig;
       const frag = document.createDocumentFragment();
-      for (let i = 0; i < this.video.buffered.length; i++) {
+      for (let i = 0; i < len; i++) {
         const s = this.video.buffered.start(i);
         const end = this.video.buffered.end(i);
         const seg = document.createElement('div');
@@ -1059,6 +1103,7 @@
     }
 
     _toggleFilters() {
+      this._ensureFiltersUi();
       this._filtersOpen = !this._filtersOpen;
       this._filtersWin.hidden = !this._filtersOpen;
       this._els.filtersBtn.classList.toggle('active', this._filtersOpen);
@@ -1138,7 +1183,7 @@
     }
 
     refreshPreviewGeometry() {
-      if (!this.active || !this.video || !this._els.previewCanvas) return;
+      if (!this.active || !this.video || !this._filtersWin || !this._filtersOpen || this._activeFxTab !== 'frame' || !this._els.previewCanvas) return;
       const vw = this.video.videoWidth;
       const vh = this.video.videoHeight;
       const winW = window.innerWidth;

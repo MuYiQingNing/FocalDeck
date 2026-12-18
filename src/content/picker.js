@@ -8,9 +8,12 @@
       inset: 0;
       pointer-events: none;
       z-index: 2147483647;
+      contain: layout style;
     }
     .highlight {
       position: fixed;
+      top: 0;
+      left: 0;
       box-sizing: border-box;
       border: 2px solid #e11d48;
       border-radius: 6px;
@@ -18,6 +21,7 @@
       box-shadow: 0 0 0 1px rgba(9, 9, 13, 0.55), inset 0 0 0 1px rgba(251, 113, 133, 0.42);
       pointer-events: none;
       display: none;
+      will-change: transform, width, height;
     }
     .highlight.preview {
       border-color: #fb7185;
@@ -57,7 +61,8 @@
       this.currentTarget = null;
       this.baseTarget = null;
       this.wheelDepth = 0;
-      this._lastMoveTs = 0;
+      this._moveRaf = 0;
+      this._pendingPoint = null;
 
       this._host = null;
       this._box = null;
@@ -106,8 +111,7 @@
       const rect = el.getBoundingClientRect();
       this._box.classList.toggle('preview', Boolean(isPreview));
       this._box.style.display = 'block';
-      this._box.style.left = `${Math.round(rect.left)}px`;
-      this._box.style.top = `${Math.round(rect.top)}px`;
+      this._box.style.transform = `translate3d(${Math.round(rect.left)}px, ${Math.round(rect.top)}px, 0)`;
       this._box.style.width = `${Math.max(0, Math.round(rect.width))}px`;
       this._box.style.height = `${Math.max(0, Math.round(rect.height))}px`;
 
@@ -167,6 +171,11 @@
       this.currentTarget = null;
       this.baseTarget = null;
       this.wheelDepth = 0;
+      if (this._moveRaf) {
+        cancelAnimationFrame(this._moveRaf);
+        this._moveRaf = 0;
+      }
+      this._pendingPoint = null;
       document.documentElement.style.cursor = '';
 
       window.removeEventListener('mousedown', this._onBlock, true);
@@ -202,15 +211,19 @@
 
     _onMouseMove(e) {
       this._onBlock(e);
-      if (e.timeStamp - this._lastMoveTs < 24) return;
-      this._lastMoveTs = e.timeStamp;
-
-      const el = this._pickElementAt(e.clientX, e.clientY);
-      if (!el || el === this.baseTarget || el.tagName === 'BODY') return;
-      this.baseTarget = el;
-      this.currentTarget = el;
-      this.wheelDepth = 0;
-      this._positionBox(el, false);
+      this._pendingPoint = { x: e.clientX, y: e.clientY };
+      if (this._moveRaf) return;
+      this._moveRaf = requestAnimationFrame(() => {
+        this._moveRaf = 0;
+        if (!this.active || !this._pendingPoint) return;
+        const { x, y } = this._pendingPoint;
+        const el = this._pickElementAt(x, y);
+        if (!el || el === this.baseTarget || el.tagName === 'BODY') return;
+        this.baseTarget = el;
+        this.currentTarget = el;
+        this.wheelDepth = 0;
+        this._positionBox(el, false);
+      });
     }
 
     _onWheel(e) {

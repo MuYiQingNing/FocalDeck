@@ -224,7 +224,7 @@ async function saveSettingsNow() {
   }
 }
 
-async function renderSaved() {
+async function renderSaved(reuseLoadedAreas = false) {
   const listEl = $('savedList');
   const emptyEl = $('savedEmpty');
   const countEl = $('savedCount');
@@ -237,7 +237,9 @@ async function renderSaved() {
     return;
   }
 
-  state.areas = await getPageAreas(state.tab.url);
+  if (!reuseLoadedAreas) {
+    state.areas = await getPageAreas(state.tab.url);
+  }
   countEl.textContent = String(state.areas.length);
 
   if (state.areas.length === 0) {
@@ -475,7 +477,11 @@ async function bootstrap() {
     return;
   }
 
-  const status = await sendToActiveTab(MESSAGE_TYPES.GET_STATUS);
+  renderPresets();
+  const [status, areas] = await Promise.all([
+    sendToActiveTab(MESSAGE_TYPES.GET_STATUS),
+    getPageAreas(tab.url)
+  ]);
   if (status?.unreachable) {
     $('notice').hidden = false;
     $('app').hidden = true;
@@ -485,11 +491,11 @@ async function bootstrap() {
   state.picking = Boolean(status?.picking);
   state.detached = Boolean(status?.detached);
   state.media = status?.media || { videoCount: 0, iframeCount: 0, primarySize: '' };
+  state.areas = areas;
 
   renderStatusAndStage();
-  renderPresets();
   bindEvents();
-  await renderSaved();
+  await renderSaved(true);
 }
 
 bootstrap();

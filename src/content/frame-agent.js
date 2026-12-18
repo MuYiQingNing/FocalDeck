@@ -77,14 +77,19 @@
 
       let cursor = parent.firstChild;
       while (cursor) {
-        if (cursor !== elem && cursor.tagName !== 'SCRIPT' && cursor.tagName !== 'LINK' && cursor.tagName !== 'STYLE') {
-          if (cursor.nodeType === 1 && !isExtensionUi(cursor)) {
-            cursor.classList.toggle(CLS.HIDDEN, hide);
+        if (cursor !== elem) {
+          if (inShadow && cursor.nodeType === 1 && !isExtensionUi(cursor)) {
+            const tag = cursor.tagName;
+            if (tag !== 'SCRIPT' && tag !== 'LINK' && tag !== 'STYLE') {
+              cursor.classList.toggle(CLS.HIDDEN, hide);
+            }
           } else if (cursor.nodeType === 3) {
-            if (hide && !this._hiddenTexts.has(cursor)) {
-              this._hiddenTexts.set(cursor, cursor.nodeValue);
-              cursor.nodeValue = '';
-            } else if (!hide && this._hiddenTexts.has(cursor)) {
+            if (hide) {
+              if (!this._hiddenTexts.has(cursor) && cursor.nodeValue && /\S/.test(cursor.nodeValue)) {
+                this._hiddenTexts.set(cursor, cursor.nodeValue);
+                cursor.nodeValue = '';
+              }
+            } else if (this._hiddenTexts.has(cursor)) {
               cursor.nodeValue = this._hiddenTexts.get(cursor);
               this._hiddenTexts.delete(cursor);
             }

@@ -10,12 +10,24 @@ LOG.txt
 *.crx
 *.pem
 
-# 系统与编辑器文件
+# 系统、环境变量与编辑器文件
 .DS_Store
 Thumbs.db
 desktop.ini
+.env
+.env.*
+*.tmp
+*.bak
 .vscode/
 .idea/
+.claude/
+.cursor/
+.gemini/
 *.swp
 *.swo
 *~
+
+# 构建与依赖目录
+node_modules/
+dist/
+build/

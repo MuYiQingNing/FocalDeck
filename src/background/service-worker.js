@@ -31,6 +31,15 @@ const MENU_IDS = Object.freeze({
 });
 
 const MENU_CONTEXTS = ['page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio'];
+const RUNTIME_FILES = [
+  'src/content/icons.js',
+  'src/content/selector.js',
+  'src/content/isolator.js',
+  'src/content/picker.js',
+  'src/content/overlay-ui.js'
+];
+const pendingRuntimeInjections = new Map();
+let lastMenuInPopup = null;
 
 function sendToTab(tabId, payload) {
   chrome.tabs.sendMessage(tabId, payload).catch(() => {});
@@ -39,9 +48,14 @@ function sendToTab(tabId, payload) {
 async function syncContextMenus() {
   try {
     await manager.ensureReady();
-    const win = await chrome.windows.getLastFocused();
-    if (!win) return;
-    const inPopup = manager.isPopupWindow(win.id);
+    let inPopup = false;
+    if (manager.sessions.size > 0) {
+      const win = await chrome.windows.getLastFocused().catch(() => null);
+      if (!win) return;
+      inPopup = manager.isPopupWindow(win.id);
+    }
+    if (lastMenuInPopup === inPopup) return;
+    lastMenuInPopup = inPopup;
     await Promise.allSettled([
       chrome.contextMenus.update(MENU_IDS.PICK, { enabled: !inPopup }),
       chrome.contextMenus.update(MENU_IDS.VIDEO, { enabled: !inPopup }),
@@ -59,6 +73,7 @@ const manager = new WindowManager(sendToTab, () => {
 
 async function rebuildContextMenus() {
   try {
+    lastMenuInPopup = null;
     await chrome.contextMenus.removeAll();
     const msg = (key, fallback) => chrome.i18n.getMessage(key) || fallback;
     chrome.contextMenus.create({
@@ -160,6 +175,43 @@ async function injectFramesForTab(tabId, token, frameSrc) {
   return true;
 }
 
+async function ensureTabRuntime(tabId, { includePlayer = false } = {}) {
+  if (typeof tabId !== 'number' || tabId < 0) return false;
+  const cacheKey = `${tabId}:${includePlayer ? 1 : 0}`;
+  const inflight = pendingRuntimeInjections.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const check = await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        func: () => ({
+          runtime: Boolean(window.__FocalDeckRuntimeLoaded),
+          player: Boolean(window.__FocalDeckPlayerLoaded)
+        })
+      });
+      const state = check?.[0]?.result || { runtime: false, player: false };
+      const files = [];
+      if (!state.runtime) files.push(...RUNTIME_FILES);
+      if (includePlayer && !state.player) files.push('src/content/media-player.js');
+      if (files.length === 0) return true;
+
+      await chrome.scripting.executeScript({
+        target: { tabId, frameIds: [0] },
+        files
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      pendingRuntimeInjections.delete(cacheKey);
+    }
+  })();
+
+  pendingRuntimeInjections.set(cacheKey, task);
+  return task;
+}
+
 async function injectPlayerIntoFrame(tabId, sender, frameUrl) {
   let frameId = typeof sender?.frameId === 'number' ? sender.frameId : -1;
   if (frameId < 0 && frameUrl) {
@@ -172,12 +224,19 @@ async function injectPlayerIntoFrame(tabId, sender, frameUrl) {
   try {
     const check = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
-      func: () => Boolean(window.__FocalDeckPlayerLoaded)
+      func: () => ({
+        player: Boolean(window.__FocalDeckPlayerLoaded),
+        icons: Boolean(window.__FocalDeckIconsLoaded)
+      })
     });
-    if (check?.[0]?.result) return true;
+    const state = check?.[0]?.result || { player: false, icons: false };
+    if (state.player) return true;
+    const files = state.icons
+      ? ['src/content/media-player.js']
+      : ['src/content/icons.js', 'src/content/media-player.js'];
     await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
-      files: ['src/content/icons.js', 'src/content/media-player.js']
+      files
     });
     return true;
   } catch {
@@ -315,6 +374,10 @@ async function handleTabMessage(message, sender) {
       const ok = await injectPlayerIntoFrame(tab.id, sender, payload?.href);
       return { ok };
     }
+    case MESSAGE_TYPES.ENSURE_RUNTIME: {
+      const ok = await ensureTabRuntime(tab.id, { includePlayer: Boolean(payload?.includePlayer) });
+      return { ok };
+    }
     case MESSAGE_TYPES.WINDOW_MINIMIZE: {
       await chrome.windows.update(tab.windowId, { focused: false }).catch(() => {});
       return { ok: true };
@@ -374,7 +437,17 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     if (changeInfo.status === 'complete' && tab) {
       await manager.ensureReady();
       if (await manager.consumeFullTabReload(tabId)) {
+        await ensureTabRuntime(tabId);
         sendToTab(tabId, { type: MESSAGE_TYPES.REATTACH_FULL_TAB });
+      } else if (manager.sessions.size > 0) {
+        const dupSession = manager.findSessionByDuplicate(tabId);
+        if (dupSession?.selector) {
+          await ensureTabRuntime(tabId);
+          sendToTab(tabId, {
+            type: MESSAGE_TYPES.PAUSE_DUPLICATE,
+            payload: { selector: dupSession.selector }
+          });
+        }
       }
     }
   } catch {
@@ -410,13 +483,16 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!tab || typeof tab.id !== 'number') return;
   if (info.menuItemId === MENU_IDS.PICK) {
+    await ensureTabRuntime(tab.id);
     sendToTab(tab.id, { type: MESSAGE_TYPES.TOGGLE_PICKER });
   } else if (info.menuItemId === MENU_IDS.VIDEO) {
+    await ensureTabRuntime(tab.id, { includePlayer: true });
     sendToTab(tab.id, { type: MESSAGE_TYPES.DETACH_PRIMARY_VIDEO });
   } else if (info.menuItemId === MENU_IDS.FULL_TAB) {
+    await ensureTabRuntime(tab.id);
     sendToTab(tab.id, { type: MESSAGE_TYPES.DETACH_FULL_TAB });
   } else if (info.menuItemId === MENU_IDS.RESTORE) {
     sendToTab(tab.id, { type: MESSAGE_TYPES.CANCEL_DETACH });
@@ -427,8 +503,10 @@ chrome.commands.onCommand.addListener(async (command) => {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
   if (!tab || typeof tab.id !== 'number' || !isSupportedPageUrl(tab.url)) return;
   if (command === 'start-pick') {
+    await ensureTabRuntime(tab.id);
     sendToTab(tab.id, { type: MESSAGE_TYPES.TOGGLE_PICKER });
   } else if (command === 'separate-tab') {
+    await ensureTabRuntime(tab.id);
     sendToTab(tab.id, { type: MESSAGE_TYPES.DETACH_FULL_TAB });
   } else if (command === 'restore-tab') {
     sendToTab(tab.id, { type: MESSAGE_TYPES.CANCEL_DETACH });
@@ -438,7 +516,9 @@ chrome.commands.onCommand.addListener(async (command) => {
 // Hydrate session registry and reconcile on SW wake-up
 manager.ensureReady()
   .then(() => {
-    if (manager.sessions.size > 0) manager.reconcile();
-    syncContextMenus();
+    if (manager.sessions.size > 0) {
+      manager.reconcile();
+      syncContextMenus();
+    }
   })
   .catch(() => {});

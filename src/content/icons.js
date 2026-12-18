@@ -43,4 +43,6 @@
     const body = SVG_PATHS[name] || '';
     return `<svg viewBox="0 0 20 20" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
   };
+
+  window.__FocalDeckIconsLoaded = true;
 })();

@@ -35,7 +35,7 @@
       this._observedNodes = new WeakSet();
       this._parentObserver = null;
       this._subtreeObserver = null;
-      this._timers = { integrity: null, parent: null, subtree: null };
+      this._timers = { integrity: null, parent: null, subtree: null, scrollRaf: 0 };
     }
 
     _mountCss(container, isShadow = false) {
@@ -133,6 +133,10 @@
       this._detachTargetObservers();
       clearTimeout(this._timers.integrity);
       this._timers.integrity = null;
+      if (this._timers.scrollRaf) {
+        cancelAnimationFrame(this._timers.scrollRaf);
+        this._timers.scrollRaf = 0;
+      }
     }
 
     // Two-phase non-starving class restoration:
@@ -215,13 +219,21 @@
       }
       let cursor = parent.firstChild;
       while (cursor) {
-        if (cursor !== elem && cursor.tagName !== 'SCRIPT' && cursor.tagName !== 'LINK' && cursor.tagName !== 'STYLE') {
-          if (cursor.nodeType === 1 && !isExtensionUi(cursor)) {
-            if (hide) this._trackClass(cursor, CLS.HIDDEN);
-            else this._untrackClass(cursor, CLS.HIDDEN);
+        if (cursor !== elem) {
+          if (inShadow && cursor.nodeType === 1 && !isExtensionUi(cursor)) {
+            const tag = cursor.tagName;
+            if (tag !== 'SCRIPT' && tag !== 'LINK' && tag !== 'STYLE') {
+              if (hide) this._trackClass(cursor, CLS.HIDDEN);
+              else this._untrackClass(cursor, CLS.HIDDEN);
+            }
           } else if (cursor.nodeType === 3) {
-            if (hide) this._hideTextNode(cursor);
-            else this._restoreTextNode(cursor);
+            if (hide) {
+              if (cursor.nodeValue && /\S/.test(cursor.nodeValue)) {
+                this._hideTextNode(cursor);
+              }
+            } else {
+              this._restoreTextNode(cursor);
+            }
           }
         }
         cursor = cursor.nextSibling;
@@ -254,9 +266,17 @@
         if (root && root.nodeType === 11) this._mountCss(root, true);
         this._trackClass(target, CLS.TARGET);
         this._attachTargetObservers(target);
-        this.updateScrollableState();
+        if (this._timers.scrollRaf) cancelAnimationFrame(this._timers.scrollRaf);
+        this._timers.scrollRaf = requestAnimationFrame(() => {
+          this._timers.scrollRaf = 0;
+          if (this.active && this.target === target) this.updateScrollableState();
+        });
         this._probeVideo();
       } else {
+        if (this._timers.scrollRaf) {
+          cancelAnimationFrame(this._timers.scrollRaf);
+          this._timers.scrollRaf = 0;
+        }
         this._detachTargetObservers();
         this._untrackClass(target, CLS.TARGET);
         target.classList.remove(CLS.SCROLLABLE);
@@ -373,7 +393,12 @@
       }
 
       let cursor = this.parent;
-      while (cursor && cursor.nodeType === 1 && cursor.tagName !== 'BODY') {
+      while (cursor && cursor.tagName !== 'HTML') {
+        if (cursor.nodeType === 11 && cursor.host) {
+          cursor = cursor.host;
+          continue;
+        }
+        if (cursor.nodeType !== 1) break;
         if (!cursor.classList.contains(CLS.ANCESTOR)) {
           const currentTarget = this.target;
           const nextSel = ns.Selector.buildSelector(currentTarget) || this.selector;

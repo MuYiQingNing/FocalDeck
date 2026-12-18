@@ -136,17 +136,18 @@ export class WindowManager {
       dupTabId: 0
     };
     this.sessions.set(tabId, session);
-    await this._persist();
-    await this._ensureReconcileAlarm();
-
     const rollbackCtx = { dupTabId: 0, placeholderWinId: 0 };
 
     try {
-      const [liveTab, savedBounds] = await Promise.all([
+      const [liveTab, initialWin, initialTabs, savedBounds] = await Promise.all([
         chrome.tabs.get(tabId),
+        chrome.windows.get(tab.windowId).catch(() => null),
+        chrome.tabs.query({ windowId: tab.windowId }).catch(() => []),
         cleanSelector ? getSavedBounds(tab.url, cleanSelector) : Promise.resolve(null)
       ]);
-      const originWin = await chrome.windows.get(liveTab.windowId);
+      const originWin = (initialWin && initialWin.id === liveTab.windowId)
+        ? initialWin
+        : await chrome.windows.get(liveTab.windowId);
       if (!originWin || originWin.type === 'popup') {
         await this._rollbackDetach(tabId, true, rollbackCtx);
         return false;
@@ -162,24 +163,26 @@ export class WindowManager {
         if (dupTab && typeof dupTab.id === 'number') {
           rollbackCtx.dupTabId = dupTab.id;
           session.dupTabId = dupTab.id;
-          await this._persist();
         }
       }
 
-      const tabsInOrigin = await chrome.tabs.query({ windowId: originWin.id });
-      if (tabsInOrigin.length === 1) {
-        const placeholderWin = await chrome.windows.create({
-          left: originWin.left,
-          top: originWin.top,
-          width: originWin.width,
-          height: originWin.height,
-          focused: false,
-          incognito: originWin.incognito
-        });
-        if (placeholderWin && typeof placeholderWin.id === 'number') {
-          rollbackCtx.placeholderWinId = placeholderWin.id;
-          session.originWinId = placeholderWin.id;
-          await this._persist();
+      if (!rollbackCtx.dupTabId) {
+        const tabsInOrigin = liveTab.windowId === tab.windowId && initialTabs.length > 0
+          ? initialTabs
+          : await chrome.tabs.query({ windowId: originWin.id });
+        if (tabsInOrigin.length === 1) {
+          const placeholderWin = await chrome.windows.create({
+            left: originWin.left,
+            top: originWin.top,
+            width: originWin.width,
+            height: originWin.height,
+            focused: false,
+            incognito: originWin.incognito
+          });
+          if (placeholderWin && typeof placeholderWin.id === 'number') {
+            rollbackCtx.placeholderWinId = placeholderWin.id;
+            session.originWinId = placeholderWin.id;
+          }
         }
       }
 
@@ -191,13 +194,16 @@ export class WindowManager {
       }
 
       session.popupWinId = popupWin.id;
-      await this._persist();
-
-      if (cleanSelector && cleanSelector.toUpperCase() !== 'BODY') {
-        await upsertPageArea(liveTab.url, cleanSelector, label);
-      }
-
       this.sendToTab(tabId, { type: MESSAGE_TYPES.SYNC_URL_HASH });
+
+      await Promise.all([
+        this._persist(),
+        this._ensureReconcileAlarm(),
+        cleanSelector && cleanSelector.toUpperCase() !== 'BODY'
+          ? upsertPageArea(liveTab.url, cleanSelector, label)
+          : Promise.resolve()
+      ]);
+
       this.onStateChange?.();
       return true;
     } catch {

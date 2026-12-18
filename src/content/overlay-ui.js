@@ -4,9 +4,10 @@
   const OVERLAY_STYLES = `
     :host {
       all: initial;
+      contain: layout style;
       --ink: #f8fafc;
       --muted: rgba(248, 250, 252, 0.66);
-      --panel: rgba(12, 12, 16, 0.92);
+      --panel: rgba(12, 12, 16, 0.94);
       --panel-solid: #121218;
       --line: rgba(255, 255, 255, 0.12);
       --accent: #e11d48;
@@ -58,8 +59,8 @@
       border-radius: 999px;
       border: 1px solid var(--line);
       background: var(--panel);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
       transform: translateY(-48px) scale(0.96);
       opacity: 0;
@@ -81,7 +82,7 @@
     }
 
     .command-shell.intro .command-pill {
-      animation: pill-intro 2.8s cubic-bezier(0.22, 1, 0.36, 1) 0.25s 1;
+      animation: pill-intro 2.2s cubic-bezier(0.22, 1, 0.36, 1) 0.38s 1;
     }
 
     .cluster {
@@ -291,6 +292,7 @@
       inset: 0;
       pointer-events: none;
       z-index: 2147483640;
+      contain: layout style;
     }
     .badge-btn {
       appearance: none;
@@ -674,7 +676,7 @@
       this._shadow = null;
       this._entries = new Map();
       this._domObserver = null;
-      this._timers = { dom: null, scroll: null, resize: null };
+      this._timers = { dom: null, scrollRaf: 0, resize: null };
 
       this._onScroll = this._onScroll.bind(this);
       this._onResize = this._onResize.bind(this);
@@ -698,9 +700,9 @@
 
     clear() {
       clearTimeout(this._timers.dom);
-      clearTimeout(this._timers.scroll);
+      if (this._timers.scrollRaf) cancelAnimationFrame(this._timers.scrollRaf);
       clearTimeout(this._timers.resize);
-      this._timers = { dom: null, scroll: null, resize: null };
+      this._timers = { dom: null, scrollRaf: 0, resize: null };
       if (this._domObserver) {
         this._domObserver.disconnect();
         this._domObserver = null;
@@ -737,21 +739,22 @@
       window.addEventListener('scroll', this._onScroll, { capture: true, passive: true });
       window.addEventListener('resize', this._onResize, { passive: true });
       this._domObserver = new MutationObserver(() => {
+        if (document.hidden) return;
         if (this._timers.dom) clearTimeout(this._timers.dom);
         this._timers.dom = setTimeout(() => {
           this._timers.dom = null;
-          this.refresh();
-        }, 160);
+          if (!document.hidden) this.refresh();
+        }, 320);
       });
       this._domObserver.observe(document.body, { childList: true, subtree: true });
     }
 
     _onScroll() {
-      if (this._timers.scroll) clearTimeout(this._timers.scroll);
-      this._timers.scroll = setTimeout(() => {
-        this._timers.scroll = null;
-        this.refresh();
-      }, 60);
+      if (this._timers.scrollRaf) return;
+      this._timers.scrollRaf = requestAnimationFrame(() => {
+        this._timers.scrollRaf = 0;
+        this._repositionAll();
+      });
     }
 
     _onResize() {
@@ -770,21 +773,27 @@
 
     refresh() {
       if (this.hidden || this.disabled || this.selectors.length === 0) return;
+      const pending = [];
       for (const selector of this.selectors) {
         const nodes = ns.Selector.querySafe(selector);
         for (const el of nodes) {
           if (this._entries.has(el)) continue;
           const rect = el.getBoundingClientRect();
           if (!this._isInViewport(rect)) continue;
-          if (!this._ensureHost()) return;
-
+          pending.push(el);
+        }
+      }
+      if (pending.length > 0 && this._ensureHost()) {
+        const frag = document.createDocumentFragment();
+        const title = msg('badgeLaunchStage', 'Open in FocalDeck stage');
+        const iconHtml = ns.renderIcon('focalBadge', 15);
+        for (const el of pending) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'badge-btn';
-          const title = msg('badgeLaunchStage', 'Open in FocalDeck stage');
           btn.title = title;
           btn.setAttribute('aria-label', title);
-          btn.innerHTML = ns.renderIcon('focalBadge', 15);
+          btn.innerHTML = iconHtml;
 
           btn.addEventListener('mouseenter', () => this.onHoverStart?.(el));
           btn.addEventListener('mouseleave', () => this.onHoverEnd?.());
@@ -795,24 +804,47 @@
             this.onPick?.(el);
           });
 
-          this._shadow.appendChild(btn);
-          this._entries.set(el, { btn, pos: { left: 0, top: 0, vertical: true } });
+          frag.appendChild(btn);
+          this._entries.set(el, { btn, pos: { left: -999, top: -999, visible: false } });
         }
+        this._shadow.appendChild(frag);
       }
       this._repositionAll();
     }
 
     _repositionAll() {
+      if (this._entries.size === 0) return;
+
+      // Phase 1: Batch all layout reads before any DOM writes (zero layout thrashing)
+      const snapshot = [];
+      for (const [el, entry] of this._entries.entries()) {
+        if (!el.isConnected) {
+          snapshot.push({ el, entry, remove: true, rect: null });
+          continue;
+        }
+        const rect = el.getBoundingClientRect();
+        snapshot.push({
+          el,
+          entry,
+          remove: rect.width === 0 && rect.height === 0 && el.getClientRects().length === 0,
+          rect
+        });
+      }
+
+      // Phase 2: Compute positions and batch DOM writes
       const placed = [];
-      for (const [el, entry] of Array.from(this._entries.entries())) {
-        if (!el.isConnected || el.getClientRects().length === 0) {
+      for (const item of snapshot) {
+        const { el, entry, remove, rect } = item;
+        if (remove) {
           entry.btn.remove();
           this._entries.delete(el);
           continue;
         }
-        const rect = el.getBoundingClientRect();
         if (!this._isInViewport(rect)) {
-          entry.btn.style.display = 'none';
+          if (entry.pos.visible) {
+            entry.pos.visible = false;
+            entry.btn.style.display = 'none';
+          }
           continue;
         }
         let left = rect.left;
@@ -831,15 +863,24 @@
             else left = p.left + 28;
           }
         }
-        entry.pos = { left, top, vertical };
-        placed.push(entry.pos);
-        entry.btn.style.display = 'grid';
-        entry.btn.style.left = `${Math.round(left)}px`;
-        entry.btn.style.top = `${Math.round(top)}px`;
+        const rx = Math.round(left);
+        const ry = Math.round(top);
+        placed.push({ left: rx, top: ry });
+        if (!entry.pos.visible) {
+          entry.pos.visible = true;
+          entry.btn.style.display = 'grid';
+        }
+        if (entry.pos.left !== rx || entry.pos.top !== ry) {
+          entry.pos.left = rx;
+          entry.pos.top = ry;
+          entry.btn.style.left = `${rx}px`;
+          entry.btn.style.top = `${ry}px`;
+        }
       }
     }
   }
 
   ns.OverlayUi = OverlayUi;
   ns.PageBadgeManager = PageBadgeManager;
+  window.__FocalDeckRuntimeLoaded = true;
 })();

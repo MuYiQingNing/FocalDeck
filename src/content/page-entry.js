@@ -19,6 +19,8 @@
     BOOKMARK_REMOVE: 'bg:bookmarkRemove',
     CHECK_DUPLICATE: 'bg:checkDuplicate',
     INJECT_FRAMES: 'bg:injectFrames',
+    INJECT_PLAYER: 'bg:injectPlayer',
+    ENSURE_RUNTIME: 'bg:ensureRuntime',
     WINDOW_MINIMIZE: 'bg:windowMinimize',
     WINDOW_RESTORE: 'bg:windowRestore',
 
@@ -63,22 +65,66 @@
     });
   }
 
+  function normalizePageUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return `${parsed.origin}${parsed.pathname}${parsed.search}`;
+      }
+      parsed.hash = '';
+      return parsed.href;
+    } catch {
+      const idx = url.indexOf('#');
+      return idx === -1 ? url : url.slice(0, idx);
+    }
+  }
+
+  async function readLocalPageBadgeState() {
+    const norm = normalizePageUrl(window.location.href);
+    if (!norm || !chrome.storage?.local) return { hidden: false, selectors: [] };
+    const pageKey = `focaldeck:page:${norm}`;
+    const settingsKey = 'focaldeck:settings';
+    try {
+      const data = await chrome.storage.local.get([settingsKey, pageKey]);
+      const hidden = Boolean(data?.[settingsKey]?.hidePageBadges);
+      if (hidden) return { hidden: true, selectors: [] };
+      const raw = data?.[pageKey];
+      if (!Array.isArray(raw) || raw.length === 0) return { hidden: false, selectors: [] };
+      const selectors = [];
+      for (const item of raw) {
+        if (
+          item &&
+          typeof item.selector === 'string' &&
+          item.selector.trim() &&
+          item.selector.trim().toUpperCase() !== 'BODY' &&
+          item.showBadge !== false
+        ) {
+          selectors.push(item.selector);
+        }
+      }
+      return { hidden: false, selectors: selectors.slice(-3) };
+    } catch {
+      return { hidden: false, selectors: [] };
+    }
+  }
+
   function getVisibleMediaCandidates(tag, minW, minH) {
     const list = [];
-    const nodes = document.querySelectorAll(tag);
-    for (const el of nodes) {
+    const nodes = document.getElementsByTagName(tag);
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
       if (!el.isConnected || el.hasAttribute('data-focal-ui')) continue;
-      const st = getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+      if (tag === 'video' && !(el.currentSrc || el.src || el.srcObject || el.readyState > 0)) {
+        continue;
+      }
       const rect = el.getBoundingClientRect();
       if (rect.width < minW || rect.height < minH) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
       const area = rect.width * rect.height;
       let score = area;
-      if (tag === 'video') {
-        const hasSource = Boolean(el.currentSrc || el.src || el.srcObject || el.readyState > 0);
-        if (!hasSource) continue;
-        if (!el.paused) score *= 2;
-      }
+      if (tag === 'video' && !el.paused) score *= 2;
       list.push({ el, score, width: Math.round(rect.width), height: Math.round(rect.height) });
     }
     list.sort((a, b) => b.score - a.score);
@@ -194,21 +240,23 @@
       const head = document.head || document.documentElement;
       if (!head) return;
       this.active = true;
-      this._captureAndRemoveHostIcons(head);
-      this._mountStageIcons(head);
-      this._watchHead(head);
-
       clearTimeout(this._refreshTimer);
+
+      const commit = () => {
+        this._refreshTimer = null;
+        if (!this.active) return;
+        const liveHead = document.head || document.documentElement;
+        if (!liveHead) return;
+        this._captureAndRemoveHostIcons(liveHead);
+        this._mountStageIcons(liveHead);
+        this._watchHead(liveHead);
+      };
+
       if (delayRefresh) {
-        // Re-trigger after popup HWND & history.replaceState settle so Windows taskbar repaints WM_SETICON.
-        this._refreshTimer = setTimeout(() => {
-          this._refreshTimer = null;
-          if (!this.active) return;
-          const liveHead = document.head || document.documentElement;
-          if (!liveHead) return;
-          this._captureAndRemoveHostIcons(liveHead);
-          this._mountStageIcons(liveHead);
-        }, 180);
+        // Defer once until popup HWND & history.replaceState settle so Windows taskbar repaints WM_SETICON a single time.
+        this._refreshTimer = setTimeout(commit, 120);
+      } else {
+        commit();
       }
     }
 
@@ -232,12 +280,13 @@
       const head = document.head || document.documentElement;
       if (head) {
         if (this._savedLinks.length > 0) {
+          const frag = document.createDocumentFragment();
           for (const orig of this._savedLinks) {
             try {
-              const clone = orig.cloneNode(true);
-              head.appendChild(clone);
+              frag.appendChild(orig.cloneNode(true));
             } catch {}
           }
+          head.appendChild(frag);
         } else {
           // Site relied on default /favicon.ico without explicit <link>; nudge Chromium to reload it.
           const fallback = document.createElement('link');
@@ -335,64 +384,26 @@
       this._resizeTimer = null;
       this._captureTimer = null;
       this._dupToken = 0;
+      this._runtimePromise = null;
+      this._playerPromise = null;
 
-      this.player = new ns.MediaPlayer({
-        onMinimizeWindow: () => sendToBg(MSG.WINDOW_MINIMIZE),
-        onRestoreWindow: () => sendToBg(MSG.WINDOW_RESTORE)
-      });
-
-      this.isolator = new ns.DomIsolator({
-        onVideoFound: (video, isDirectVideo) => {
-          if (isDirectVideo) {
-            this.player.attach(video, { force: false });
-          }
-          if (!this.player.active) {
-            this.overlay.setPlayerControl(true, false);
-          }
-        },
-        onVideoLost: () => {
-          this.player.detach();
-          this.overlay.setPlayerControl(false, false);
-        },
-        onTargetVisualMutation: () => {
-          if (this.player.active) this.player.refreshPreviewGeometry();
-        }
-      });
-
-      this.picker = new ns.ElementPicker({
-        onPick: (el) => this.detachElement(el),
-        onStop: () => this.requestBadges()
-      });
-
-      this.overlay = new ns.OverlayUi({
-        onRestore: () => this.restoreToMainWindow(),
-        onToggleSaveBounds: () => this._toggleSaveBounds(),
-        onExpand: () => this._changeHierarchy('expand'),
-        onShrink: () => this._changeHierarchy('shrink'),
-        onCapture: () => this._startCapture(),
-        onToggleBookmark: () => this._toggleBookmark(),
-        onToggleFrame: () => this._toggleFrameIsolation(),
-        onTogglePlayer: () => this._toggleForcedPlayer(),
-        getShareUrl: () => ns.Selector.buildShareUrl(this.originalHref || location.href, this.isolator.target)
-      });
-
-      this.badges = new ns.PageBadgeManager({
-        onPick: (el) => this.detachElement(el),
-        onHoverStart: (el) => this.picker.showPreview(el),
-        onHoverEnd: () => this.picker.hidePreview()
-      });
+      this._player = null;
+      this._isolator = null;
+      this._picker = null;
+      this._overlay = null;
+      this._badges = null;
 
       this.favicon = new StageFaviconManager();
 
       this.frameChannel = new FrameChannel({
-        onMediaFound: () => this.overlay.setFrameControl(true, false),
+        onMediaFound: () => this._getOverlay().setFrameControl(true, false),
         onMediaCleared: () => {
           this.frameExpanded = false;
-          this.overlay.setFrameControl(false, false);
+          this._getOverlay().setFrameControl(false, false);
         },
         onFrameIsolated: (expanded) => {
           this.frameExpanded = Boolean(expanded);
-          this.overlay.setFrameControl(true, this.frameExpanded);
+          this._getOverlay().setFrameControl(true, this.frameExpanded);
         }
       });
 
@@ -400,13 +411,13 @@
         clearTimeout(this._resizeTimer);
         this._resizeTimer = setTimeout(() => {
           this._resizeTimer = null;
-          this.isolator.updateScrollableState();
+          this._isolator?.updateScrollableState();
         }, 140);
       };
 
       this._onPageHide = () => {
-        if (!this.isolator.active) return;
-        if (this.isolator.target === document.body) {
+        if (!this._isolator?.active) return;
+        if (this._isolator.target === document.body) {
           sendToBg(MSG.MARK_FULLTAB_RELOAD);
         } else {
           sendToBg(MSG.UNLOAD_TAB);
@@ -421,6 +432,127 @@
       } else {
         this._onDomReady();
       }
+    }
+
+    _hasRuntimeModules() {
+      return Boolean(ns.Selector && ns.DomIsolator && ns.ElementPicker && ns.OverlayUi && ns.PageBadgeManager);
+    }
+
+    async _ensureRuntime(includePlayer = false) {
+      if (this._hasRuntimeModules()) {
+        if (includePlayer && !ns.MediaPlayer) {
+          return this._ensurePlayer();
+        }
+        return true;
+      }
+      if (!this._runtimePromise) {
+        this._runtimePromise = sendToBg(MSG.ENSURE_RUNTIME, { includePlayer }).then((res) => {
+          this._runtimePromise = null;
+          return Boolean(res?.ok || this._hasRuntimeModules());
+        });
+      }
+      const ok = await this._runtimePromise;
+      if (ok && includePlayer && !ns.MediaPlayer) {
+        await this._ensurePlayer();
+      }
+      return this._hasRuntimeModules();
+    }
+
+    async _ensurePlayer() {
+      if (ns.MediaPlayer) return true;
+      if (!this._playerPromise) {
+        this._playerPromise = sendToBg(MSG.INJECT_PLAYER, { href: location.href }).then((res) => {
+          this._playerPromise = null;
+          return Boolean(res?.ok || ns.MediaPlayer);
+        });
+      }
+      return this._playerPromise;
+    }
+
+    _getPlayer() {
+      if (!this._player) {
+        this._player = new ns.MediaPlayer({
+          onMinimizeWindow: () => sendToBg(MSG.WINDOW_MINIMIZE),
+          onRestoreWindow: () => sendToBg(MSG.WINDOW_RESTORE)
+        });
+      }
+      return this._player;
+    }
+
+    _getIsolator() {
+      if (!this._isolator) {
+        this._isolator = new ns.DomIsolator({
+          onVideoFound: (video, isDirectVideo) => {
+            if (isDirectVideo) {
+              if (ns.MediaPlayer) {
+                this._getPlayer().attach(video, { force: false });
+              } else {
+                void this._attachPlayerForVideo(video, false);
+              }
+            }
+            if (!this._player?.active) {
+              this._getOverlay().setPlayerControl(true, false);
+            }
+          },
+          onVideoLost: () => {
+            this._player?.detach();
+            this._overlay?.setPlayerControl(false, false);
+          },
+          onTargetVisualMutation: () => {
+            if (this._player?.active) this._player.refreshPreviewGeometry();
+          }
+        });
+      }
+      return this._isolator;
+    }
+
+    _getPicker() {
+      if (!this._picker) {
+        this._picker = new ns.ElementPicker({
+          onPick: (el) => this.detachElement(el),
+          onStop: () => this.requestBadges()
+        });
+      }
+      return this._picker;
+    }
+
+    _getOverlay() {
+      if (!this._overlay) {
+        this._overlay = new ns.OverlayUi({
+          onRestore: () => this.restoreToMainWindow(),
+          onToggleSaveBounds: () => this._toggleSaveBounds(),
+          onExpand: () => this._changeHierarchy('expand'),
+          onShrink: () => this._changeHierarchy('shrink'),
+          onCapture: () => this._startCapture(),
+          onToggleBookmark: () => this._toggleBookmark(),
+          onToggleFrame: () => this._toggleFrameIsolation(),
+          onTogglePlayer: () => this._toggleForcedPlayer(),
+          getShareUrl: () => ns.Selector.buildShareUrl(this.originalHref || location.href, this._isolator?.target)
+        });
+      }
+      return this._overlay;
+    }
+
+    _getBadges() {
+      if (!this._badges) {
+        this._badges = new ns.PageBadgeManager({
+          onPick: (el) => this.detachElement(el),
+          onHoverStart: (el) => this._getPicker().showPreview(el),
+          onHoverEnd: () => this._picker?.hidePreview()
+        });
+      }
+      return this._badges;
+    }
+
+    async _attachPlayerForVideo(video, force) {
+      const ok = await this._ensurePlayer();
+      if (!ok || !ns.MediaPlayer) return false;
+      if (!this._isolator?.active || this._isolator.detectedVideo !== video) return false;
+      const attached = this._getPlayer().attach(video, { force });
+      if (this._overlay) {
+        this._overlay.setPlayerControl(true, Boolean(this._player?.active));
+      }
+      return attached;
     }
 
     _parseInitialHash() {
@@ -443,17 +575,30 @@
       }
     }
 
-    _onDomReady() {
+    async _onDomReady() {
       if (this.pendingFullTabBookmark) {
         this.pendingFullTabBookmark = false;
-        if (document.body) this.detachElement(document.body);
+        const ok = await this._ensureRuntime(false);
+        if (ok && document.body) this.detachElement(document.body);
         return;
       }
-      this.requestBadges();
-      if (this.pendingBookmarkSelector) {
+
+      const hasPendingSelector = Boolean(this.pendingBookmarkSelector);
+      const badgeState = await readLocalPageBadgeState();
+      const needsBadges = !badgeState.hidden && badgeState.selectors.length > 0;
+      if (!hasPendingSelector && !needsBadges) {
+        return;
+      }
+
+      const ok = await this._ensureRuntime(false);
+      if (!ok) return;
+
+      if (needsBadges && !this._isolator?.active && !this._picker?.active) {
+        this._getBadges().setData(badgeState.selectors, false);
+      }
+      if (hasPendingSelector) {
         this._tryResolveBookmarkTarget();
       }
-      sendToBg(MSG.CHECK_DUPLICATE);
     }
 
     _tryResolveBookmarkTarget() {
@@ -506,7 +651,7 @@
     }
 
     detachPrimaryVideo() {
-      if (this.isolator.active) return false;
+      if (this._isolator?.active) return false;
       const videos = getVisibleMediaCandidates('video', 80, 60);
       if (videos.length > 0) {
         return this.detachElement(videos[0].el);
@@ -518,23 +663,33 @@
       return false;
     }
 
-    requestBadges() {
-      if (this.isolator.active) return;
-      sendToBg(MSG.GET_PAGE_BADGES);
+    async requestBadges() {
+      if (this._isolator?.active) return;
+      const badgeState = await readLocalPageBadgeState();
+      if (this._isolator?.active || this._picker?.active) return;
+      if (!badgeState.hidden && badgeState.selectors.length > 0) {
+        const ok = await this._ensureRuntime(false);
+        if (ok && !this._isolator?.active && !this._picker?.active) {
+          this._getBadges().setData(badgeState.selectors, false);
+        }
+      } else {
+        this._badges?.clear();
+      }
     }
 
     detachElement(target, { skipBackgroundCreate = false } = {}) {
-      if (!document.body || !target || target.nodeType !== 1) return false;
-      if (this.isolator.active) return false;
+      if (!document.body || !target || target.nodeType !== 1 || !this._hasRuntimeModules()) return false;
+      const isolator = this._getIsolator();
+      if (isolator.active) return false;
 
       this.originalHref = window.location.href;
       const selector = ns.Selector.buildSelector(target);
       const isFullTab = target === document.body;
       const label = isFullTab ? '' : ns.Selector.describeElement(target);
 
-      this.picker.stop(true);
-      this.picker.hidePreview();
-      this.badges.setDisabled(true);
+      this._picker?.stop(true);
+      this._picker?.hidePreview();
+      this._badges?.setDisabled(true);
 
       let width = 150;
       let height = 150;
@@ -550,15 +705,16 @@
       window.addEventListener('resize', this._onResize, { passive: true });
       window.addEventListener('pagehide', this._onPageHide, true);
 
-      this.isolator.isolate(target, selector);
-      this.overlay.mount({ isFullTab, hasSelector: Boolean(selector) });
-      this.overlay.setHierarchyState({
-        canExpand: this.isolator.canExpandToParent(),
-        canShrink: this.isolator.canShrinkToChild()
+      const overlay = this._getOverlay();
+      isolator.isolate(target, selector);
+      overlay.mount({ isFullTab, hasSelector: Boolean(selector) });
+      overlay.setHierarchyState({
+        canExpand: isolator.canExpandToParent(),
+        canShrink: isolator.canShrinkToChild()
       });
 
-      if (this.isolator.detectedVideo && !this.player.active) {
-        this.overlay.setPlayerControl(true, false);
+      if (isolator.detectedVideo && !this._player?.active) {
+        overlay.setPlayerControl(true, false);
       }
 
       if (target.tagName === 'IFRAME') {
@@ -592,8 +748,8 @@
     }
 
     restoreToMainWindow({ notifyBg = true } = {}) {
-      if (!this.isolator.active) {
-        if (this.picker.active) this.picker.stop(false);
+      if (!this._isolator?.active) {
+        if (this._picker?.active) this._picker.stop(false);
         return;
       }
 
@@ -609,17 +765,17 @@
       this._captureTimer = null;
 
       this.frameChannel.teardown();
-      this.player.detach();
-      this.isolator.release();
-      this.overlay.unmount();
+      this._player?.detach();
+      this._isolator.release();
+      this._overlay?.unmount();
       this.favicon.restore();
-      this.picker.stop(true);
-      this.picker.hidePreview();
+      this._picker?.stop(true);
+      this._picker?.hidePreview();
 
       this.isBookmarked = false;
       this.isBoundsSaved = false;
       this.frameExpanded = false;
-      this.badges.setDisabled(false);
+      this._badges?.setDisabled(false);
 
       if (notifyBg) {
         sendToBg(MSG.RESTORE_TAB);
@@ -629,26 +785,26 @@
     }
 
     _syncAddressBarHash() {
-      if (!this.isolator.active || !this.isolator.target || this.isolator.target === document.body) return;
-      const sel = ns.Selector.buildSelector(this.isolator.target);
+      if (!this._isolator?.active || !this._isolator.target || this._isolator.target === document.body) return;
+      const sel = ns.Selector.buildSelector(this._isolator.target);
       if (!sel) return;
-      const shareUrl = ns.Selector.buildShareUrl(this.originalHref || location.href, this.isolator.target);
+      const shareUrl = ns.Selector.buildShareUrl(this.originalHref || location.href, this._isolator.target);
       try { history.replaceState('', document.title, shareUrl); } catch {}
     }
 
     _checkCurrentBookmark() {
-      if (!this.isolator.target || !ns.Selector.buildSelector(this.isolator.target)) {
+      if (!this._isolator?.target || !ns.Selector.buildSelector(this._isolator.target)) {
         this.isBookmarked = false;
-        this.overlay.setBookmarkState(false);
+        this._overlay?.setBookmarkState(false);
         return;
       }
-      const url = ns.Selector.buildShareUrl(this.originalHref || location.href, this.isolator.target);
+      const url = ns.Selector.buildShareUrl(this.originalHref || location.href, this._isolator.target);
       sendToBg(MSG.BOOKMARK_CHECK, { url });
     }
 
     _toggleBookmark() {
-      if (!this.isolator.target || !ns.Selector.buildSelector(this.isolator.target)) return;
-      const url = ns.Selector.buildShareUrl(this.originalHref || location.href, this.isolator.target);
+      if (!this._isolator?.target || !ns.Selector.buildSelector(this._isolator.target)) return;
+      const url = ns.Selector.buildShareUrl(this.originalHref || location.href, this._isolator.target);
       sendToBg(this.isBookmarked ? MSG.BOOKMARK_REMOVE : MSG.BOOKMARK_ADD, { url });
     }
 
@@ -664,22 +820,23 @@
           }
         : null;
       sendToBg(MSG.SAVE_BOUNDS, { bounds });
-      this.overlay.setBoundsSavedState(nextSaved);
+      this._overlay?.setBoundsSavedState(nextSaved);
     }
 
     _changeHierarchy(direction) {
+      if (!this._isolator) return;
       const changed = direction === 'expand'
-        ? this.isolator.expandToParent()
-        : this.isolator.shrinkToChild();
+        ? this._isolator.expandToParent()
+        : this._isolator.shrinkToChild();
       if (!changed) return;
 
-      this.overlay.setHierarchyState({
-        canExpand: this.isolator.canExpandToParent(),
-        canShrink: this.isolator.canShrinkToChild()
+      this._overlay?.setHierarchyState({
+        canExpand: this._isolator.canExpandToParent(),
+        canShrink: this._isolator.canShrinkToChild()
       });
-      if (this.isolator.selector) {
-        sendToBg(MSG.UPDATE_SELECTOR, { selector: this.isolator.selector });
-        sendToBg(MSG.CHECK_SAVED_BOUNDS, { selector: this.isolator.selector });
+      if (this._isolator.selector) {
+        sendToBg(MSG.UPDATE_SELECTOR, { selector: this._isolator.selector });
+        sendToBg(MSG.CHECK_SAVED_BOUNDS, { selector: this._isolator.selector });
       }
       this._syncAddressBarHash();
       if (this.favicon.active) this.favicon.apply({ delayRefresh: false });
@@ -691,18 +848,22 @@
     }
 
     _toggleForcedPlayer() {
-      if (this.player.active) {
-        this.player.detach();
-        this.overlay.setPlayerControl(Boolean(this.isolator.detectedVideo), false);
-      } else if (this.isolator.detectedVideo) {
-        const ok = this.player.attach(this.isolator.detectedVideo, { force: true });
-        if (ok) this.overlay.setPlayerControl(true, true);
+      if (this._player?.active) {
+        this._player.detach();
+        this._overlay?.setPlayerControl(Boolean(this._isolator?.detectedVideo), false);
+      } else if (this._isolator?.detectedVideo) {
+        if (ns.MediaPlayer) {
+          const ok = this._getPlayer().attach(this._isolator.detectedVideo, { force: true });
+          if (ok) this._overlay?.setPlayerControl(true, true);
+        } else {
+          void this._attachPlayerForVideo(this._isolator.detectedVideo, true);
+        }
       }
     }
 
     _startCapture() {
-      this.overlay.hideForCapture();
-      this.player.hideForCapture();
+      this._overlay?.hideForCapture();
+      this._player?.hideForCapture();
       clearTimeout(this._captureTimer);
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -715,8 +876,8 @@
     _finishCapture(dataUrl) {
       clearTimeout(this._captureTimer);
       this._captureTimer = null;
-      this.overlay.restoreAfterCapture();
-      this.player.restoreAfterCapture();
+      this._overlay?.restoreAfterCapture();
+      this._player?.restoreAfterCapture();
 
       if (dataUrl && document.body) {
         const a = document.createElement('a');
@@ -774,96 +935,143 @@
         switch (type) {
           case MSG.PING:
             sendResponse({ alive: true });
-            break;
-          case MSG.GET_STATUS:
+            return false;
+          case MSG.GET_STATUS: {
+            const detached = Boolean(this._isolator?.active);
+            const media = detached ? { videoCount: 0, iframeCount: 0, primarySize: '' } : this._getMediaSummary();
+            if (!detached) {
+              void this._ensureRuntime(media.videoCount > 0);
+            }
             sendResponse({
-              picking: this.picker.active,
-              detached: this.isolator.active,
-              media: this.isolator.active ? { videoCount: 0, iframeCount: 0, primarySize: '' } : this._getMediaSummary()
+              picking: Boolean(this._picker?.active),
+              detached,
+              media
             });
-            break;
-          case MSG.TOGGLE_PICKER:
-            if (!this.isolator.active) {
-              if (this.picker.active) this.picker.stop(false);
-              else {
-                this.badges.clear();
-                this.picker.start();
-              }
-            }
-            sendResponse({ ok: true });
-            break;
-          case MSG.DETACH_FULL_TAB:
-            sendResponse({ ok: this.detachElement(document.body) });
-            break;
-          case MSG.DETACH_PRIMARY_VIDEO:
-            sendResponse({ ok: this.detachPrimaryVideo() });
-            break;
-          case MSG.REATTACH_FULL_TAB:
-            sendResponse({ ok: this.detachElement(document.body, { skipBackgroundCreate: true }) });
-            break;
-          case MSG.DETACH_SELECTOR: {
-            const nodes = ns.Selector.querySafe(payload?.selector);
-            sendResponse({ ok: nodes.length > 0 ? this.detachElement(nodes[0]) : false });
-            break;
-          }
-          case MSG.CANCEL_DETACH:
-            this.restoreToMainWindow({ notifyBg: true });
-            sendResponse({ ok: true });
-            break;
-          case MSG.SET_BADGES:
-            if (!this.isolator.active) {
-              this.badges.setData(payload?.selectors || [], Boolean(payload?.hidden));
-            }
-            sendResponse({ ok: true });
-            break;
-          case MSG.REFRESH_BADGES:
-            this.picker.hidePreview();
-            this.requestBadges();
-            sendResponse({ ok: true });
-            break;
-          case MSG.CLEAR_BADGES:
-            this.badges.clear();
-            sendResponse({ ok: true });
-            break;
-          case MSG.PREVIEW_SHOW: {
-            const el = ns.Selector.findFirstVisible(payload?.selector);
-            if (el) this.picker.showPreview(el);
-            sendResponse({ ok: Boolean(el) });
-            break;
+            return false;
           }
           case MSG.PREVIEW_HIDE:
-            this.picker.hidePreview();
+            this._picker?.hidePreview();
             sendResponse({ ok: true });
-            break;
+            return false;
+          case MSG.CLEAR_BADGES:
+            this._badges?.clear();
+            sendResponse({ ok: true });
+            return false;
           case MSG.SYNC_URL_HASH:
             this._syncAddressBarHash();
-            if (this.isolator.active) {
+            if (this._isolator?.active) {
               this.favicon.apply({ delayRefresh: true });
             }
             sendResponse({ ok: true });
-            break;
+            return false;
           case MSG.SYNC_BOOKMARK_STATE:
             this.isBookmarked = Boolean(payload?.bookmarked);
-            this.overlay.setBookmarkState(this.isBookmarked);
+            this._overlay?.setBookmarkState(this.isBookmarked);
             sendResponse({ ok: true });
-            break;
+            return false;
           case MSG.SYNC_BOUNDS_STATE:
             this.isBoundsSaved = Boolean(payload?.saved);
-            this.overlay.setBoundsSavedState(this.isBoundsSaved);
+            this._overlay?.setBoundsSavedState(this.isBoundsSaved);
             sendResponse({ ok: true });
-            break;
+            return false;
           case MSG.CAPTURE_RESULT:
             this._finishCapture(payload?.dataUrl || '');
             sendResponse({ ok: true });
-            break;
-          case MSG.PAUSE_DUPLICATE:
-            this._pauseDuplicateVideo(payload?.selector);
+            return false;
+          case MSG.CANCEL_DETACH:
+            this.restoreToMainWindow({ notifyBg: true });
             sendResponse({ ok: true });
-            break;
+            return false;
+          case MSG.TOGGLE_PICKER:
+            (async () => {
+              if (!this._isolator?.active) {
+                const ok = await this._ensureRuntime(false);
+                if (ok) {
+                  const picker = this._getPicker();
+                  if (picker.active) picker.stop(false);
+                  else {
+                    this._badges?.clear();
+                    picker.start();
+                  }
+                }
+              }
+              sendResponse({ ok: true });
+            })();
+            return true;
+          case MSG.DETACH_FULL_TAB:
+            (async () => {
+              const ok = await this._ensureRuntime(false);
+              sendResponse({ ok: ok ? this.detachElement(document.body) : false });
+            })();
+            return true;
+          case MSG.DETACH_PRIMARY_VIDEO:
+            (async () => {
+              const ok = await this._ensureRuntime(true);
+              sendResponse({ ok: ok ? this.detachPrimaryVideo() : false });
+            })();
+            return true;
+          case MSG.REATTACH_FULL_TAB:
+            (async () => {
+              const ok = await this._ensureRuntime(false);
+              sendResponse({ ok: ok ? this.detachElement(document.body, { skipBackgroundCreate: true }) : false });
+            })();
+            return true;
+          case MSG.DETACH_SELECTOR:
+            (async () => {
+              const ok = await this._ensureRuntime(false);
+              if (!ok) {
+                sendResponse({ ok: false });
+                return;
+              }
+              const nodes = ns.Selector.querySafe(payload?.selector);
+              sendResponse({ ok: nodes.length > 0 ? this.detachElement(nodes[0]) : false });
+            })();
+            return true;
+          case MSG.SET_BADGES:
+            (async () => {
+              if (!this._isolator?.active) {
+                const selectors = Array.isArray(payload?.selectors) ? payload.selectors : [];
+                const hidden = Boolean(payload?.hidden);
+                if (!hidden && selectors.length > 0) {
+                  const ok = await this._ensureRuntime(false);
+                  if (ok && !this._isolator?.active) {
+                    this._getBadges().setData(selectors, false);
+                  }
+                } else {
+                  this._badges?.clear();
+                }
+              }
+              sendResponse({ ok: true });
+            })();
+            return true;
+          case MSG.REFRESH_BADGES:
+            this._picker?.hidePreview();
+            this.requestBadges();
+            sendResponse({ ok: true });
+            return false;
+          case MSG.PREVIEW_SHOW:
+            (async () => {
+              const ok = await this._ensureRuntime(false);
+              if (!ok) {
+                sendResponse({ ok: false });
+                return;
+              }
+              const el = ns.Selector.findFirstVisible(payload?.selector);
+              if (el) this._getPicker().showPreview(el);
+              sendResponse({ ok: Boolean(el) });
+            })();
+            return true;
+          case MSG.PAUSE_DUPLICATE:
+            (async () => {
+              const ok = await this._ensureRuntime(false);
+              if (ok) this._pauseDuplicateVideo(payload?.selector);
+              sendResponse({ ok });
+            })();
+            return true;
           default:
             sendResponse({ ok: false });
+            return false;
         }
-        return false;
       });
     }
   }
