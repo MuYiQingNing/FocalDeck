@@ -51,7 +51,11 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "src/content/isolation.css"
+        "src/content/isolation.css",
+        "assets/icon-16.png",
+        "assets/icon-32.png",
+        "assets/icon-48.png",
+        "assets/icon-128.png"
       ],
       "matches": [
         "http://*/*",

@@ -173,6 +173,155 @@
     }
   }
 
+  function isFaviconLink(node) {
+    if (!node || node.nodeType !== 1 || node.tagName !== 'LINK') return false;
+    const rel = String(node.getAttribute('rel') || '').toLowerCase();
+    return rel.split(/\s+/).includes('icon');
+  }
+
+  class StageFaviconManager {
+    constructor() {
+      this.active = false;
+      this._savedLinks = [];
+      this._injectedLinks = [];
+      this._headObserver = null;
+      this._refreshTimer = null;
+      this._headDebounce = null;
+      this._nonce = 0;
+    }
+
+    apply({ delayRefresh = true } = {}) {
+      const head = document.head || document.documentElement;
+      if (!head) return;
+      this.active = true;
+      this._captureAndRemoveHostIcons(head);
+      this._mountStageIcons(head);
+      this._watchHead(head);
+
+      clearTimeout(this._refreshTimer);
+      if (delayRefresh) {
+        // Re-trigger after popup HWND & history.replaceState settle so Windows taskbar repaints WM_SETICON.
+        this._refreshTimer = setTimeout(() => {
+          this._refreshTimer = null;
+          if (!this.active) return;
+          const liveHead = document.head || document.documentElement;
+          if (!liveHead) return;
+          this._captureAndRemoveHostIcons(liveHead);
+          this._mountStageIcons(liveHead);
+        }, 180);
+      }
+    }
+
+    restore() {
+      clearTimeout(this._refreshTimer);
+      clearTimeout(this._headDebounce);
+      this._refreshTimer = null;
+      this._headDebounce = null;
+      if (this._headObserver) {
+        this._headObserver.disconnect();
+        this._headObserver = null;
+      }
+      if (!this.active) return;
+      this.active = false;
+
+      for (const link of this._injectedLinks) {
+        if (link.parentNode) link.parentNode.removeChild(link);
+      }
+      this._injectedLinks = [];
+
+      const head = document.head || document.documentElement;
+      if (head) {
+        if (this._savedLinks.length > 0) {
+          for (const orig of this._savedLinks) {
+            try {
+              const clone = orig.cloneNode(true);
+              head.appendChild(clone);
+            } catch {}
+          }
+        } else {
+          // Site relied on default /favicon.ico without explicit <link>; nudge Chromium to reload it.
+          const fallback = document.createElement('link');
+          fallback.rel = 'icon';
+          fallback.href = `${location.origin}/favicon.ico`;
+          head.appendChild(fallback);
+          setTimeout(() => {
+            if (fallback.parentNode) fallback.parentNode.removeChild(fallback);
+          }, 500);
+        }
+      }
+      this._savedLinks = [];
+    }
+
+    _rememberOriginalLink(link) {
+      if (this._savedLinks.length >= 10) return;
+      const href = link.getAttribute('href') || '';
+      if (this._savedLinks.some((item) => (item.getAttribute('href') || '') === href)) return;
+      this._savedLinks.push(link.cloneNode(true));
+    }
+
+    _captureAndRemoveHostIcons(head) {
+      const links = Array.from(head.querySelectorAll('link'));
+      for (const link of links) {
+        if (link.hasAttribute('data-focal-favicon')) continue;
+        if (!isFaviconLink(link)) continue;
+        this._rememberOriginalLink(link);
+        if (link.parentNode) link.parentNode.removeChild(link);
+      }
+    }
+
+    _mountStageIcons(head) {
+      for (const old of this._injectedLinks) {
+        if (old.parentNode) old.parentNode.removeChild(old);
+      }
+      this._injectedLinks = [];
+
+      const stamp = `${Date.now()}-${++this._nonce}`;
+      const defs = [
+        ['128x128', 'assets/icon-128.png'],
+        ['48x48', 'assets/icon-48.png'],
+        ['32x32', 'assets/icon-32.png'],
+        ['16x16', 'assets/icon-16.png']
+      ];
+      for (const [sizes, asset] of defs) {
+        const link = document.createElement('link');
+        link.rel = 'icon';
+        link.type = 'image/png';
+        link.sizes = sizes;
+        link.href = `${chrome.runtime.getURL(asset)}?v=${stamp}`;
+        link.setAttribute('data-focal-ui', '1');
+        link.setAttribute('data-focal-favicon', '1');
+        head.appendChild(link);
+        this._injectedLinks.push(link);
+      }
+    }
+
+    _watchHead(head) {
+      if (this._headObserver) return;
+      this._headObserver = new MutationObserver((records) => {
+        if (!this.active) return;
+        let hostTouched = false;
+        for (const rec of records) {
+          for (const node of rec.addedNodes) {
+            if (node.nodeType === 1 && !node.hasAttribute('data-focal-favicon') && isFaviconLink(node)) {
+              this._rememberOriginalLink(node);
+              if (node.parentNode) node.parentNode.removeChild(node);
+              hostTouched = true;
+            }
+          }
+        }
+        if (hostTouched && !this._headDebounce) {
+          this._headDebounce = setTimeout(() => {
+            this._headDebounce = null;
+            if (!this.active) return;
+            const liveHead = document.head || document.documentElement;
+            if (liveHead) this._mountStageIcons(liveHead);
+          }, 80);
+        }
+      });
+      this._headObserver.observe(head, { childList: true });
+    }
+  }
+
   class PageController {
     constructor() {
       this.originalHref = '';
@@ -232,6 +381,8 @@
         onHoverStart: (el) => this.picker.showPreview(el),
         onHoverEnd: () => this.picker.hidePreview()
       });
+
+      this.favicon = new StageFaviconManager();
 
       this.frameChannel = new FrameChannel({
         onMediaFound: () => this.overlay.setFrameControl(true, false),
@@ -428,6 +579,9 @@
             fullTab: isFullTab
           }
         });
+      } else {
+        // Tab reloaded inside an existing popup window: refresh stage icon immediately.
+        this.favicon.apply({ delayRefresh: true });
       }
 
       if (selector) {
@@ -458,6 +612,7 @@
       this.player.detach();
       this.isolator.release();
       this.overlay.unmount();
+      this.favicon.restore();
       this.picker.stop(true);
       this.picker.hidePreview();
 
@@ -527,6 +682,7 @@
         sendToBg(MSG.CHECK_SAVED_BOUNDS, { selector: this.isolator.selector });
       }
       this._syncAddressBarHash();
+      if (this.favicon.active) this.favicon.apply({ delayRefresh: false });
       this._checkCurrentBookmark();
     }
 
@@ -681,6 +837,9 @@
             break;
           case MSG.SYNC_URL_HASH:
             this._syncAddressBarHash();
+            if (this.isolator.active) {
+              this.favicon.apply({ delayRefresh: true });
+            }
             sendResponse({ ok: true });
             break;
           case MSG.SYNC_BOOKMARK_STATE:

@@ -1,43 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <radialGradient id="obsidian" cx="35%" cy="25%" r="80%">
-      <stop offset="0%" stop-color="#27272F"/>
-      <stop offset="60%" stop-color="#14141B"/>
-      <stop offset="100%" stop-color="#09090D"/>
-    </radialGradient>
-    <linearGradient id="crimson" x1="22" y1="22" x2="106" y2="106" gradientUnits="userSpaceOnUse">
+    <linearGradient id="lensArc" x1="12" y1="12" x2="108" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="55%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#9F1239"/>
+    </linearGradient>
+    <linearGradient id="playCore" x1="60" y1="34" x2="118" y2="94" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FB7185"/>
-      <stop offset="50%" stop-color="#E11D48"/>
+      <stop offset="52%" stop-color="#F43F5E"/>
       <stop offset="100%" stop-color="#BE123C"/>
     </linearGradient>
-    <linearGradient id="coreGlow" x1="46" y1="42" x2="82" y2="86" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFE4E6"/>
-      <stop offset="45%" stop-color="#FB7185"/>
-      <stop offset="100%" stop-color="#E11D48"/>
-    </linearGradient>
-    <filter id="prismShadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#E11D48" flood-opacity="0.45"/>
-    </filter>
   </defs>
 
-  <!-- Squircle obsidian housing -->
-  <rect x="6" y="6" width="116" height="116" rx="30" fill="url(#obsidian)"/>
-  <rect x="7.5" y="7.5" width="113" height="113" rx="28.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2"/>
+  <!-- Optically centered open cinema lens aperture -->
+  <path d="M97.7 30.8A47 47 0 1 0 97.7 97.2" fill="none" stroke="url(#lensArc)" stroke-width="15" stroke-linecap="round"/>
 
-  <!-- Subtle optical calibration ring -->
-  <circle cx="64" cy="64" r="39" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2" stroke-dasharray="4 6"/>
-
-  <!-- Four cinema viewfinder brackets (completely distinct from overlapping windows) -->
-  <g fill="none" stroke="url(#crimson)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M27 46V31a4 4 0 0 1 4-4h15"/>
-    <path d="M82 27h15a4 4 0 0 1 4 4v15"/>
-    <path d="M101 82v15a4 4 0 0 1-4 4H82"/>
-    <path d="M46 101H31a4 4 0 0 1-4-4V82"/>
-  </g>
-
-  <!-- Central focal cinema lens core -->
-  <g filter="url(#prismShadow)">
-    <rect x="44" y="44" width="40" height="40" rx="12" transform="rotate(45 64 64)" fill="url(#coreGlow)"/>
-    <path d="M59 55.5L73.5 64L59 72.5Z" fill="#09090D"/>
-  </g>
+  <!-- Emerging rounded cinema play mark -->
+  <path d="M61 40.8c0-4.7 5.1-7.6 9.1-5.1l37.4 22.4c4 2.4 4 8.2 0 10.6L70.1 91.1c-4 2.5-9.1-.4-9.1-5.1Z" fill="url(#playCore)"/>
 </svg>

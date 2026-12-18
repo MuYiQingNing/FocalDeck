@@ -36,7 +36,7 @@
     rotate: '<path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9"/><path d="M15.5 4.5v3.2h-3.2"/>',
     zoom: '<circle cx="9" cy="9" r="5"/><path d="M13 13l3.8 3.8"/><path d="M9 7v4M7 9h4"/>',
     reset: '<path d="M4.5 10a5.5 5.5 0 1 0 1.6-3.9L4.5 7.5"/><path d="M4.5 4v3.5H8"/>',
-    focalBadge: '<path d="M3.5 7V4.5a1 1 0 0 1 1-1H7M13 3.5h2.5a1 1 0 0 1 1 1V7M16.5 13v2.5a1 1 0 0 1-1 1H13M7 16.5H4.5a1 1 0 0 1-1-1V13"/><polygon points="10,6.8 13.2,10 10,13.2 6.8,10" fill="currentColor" stroke="none"/>'
+    focalBadge: '<path d="M14.4 5.2a6.8 6.8 0 1 0 0 9.6" stroke-width="2.1"/><path d="M9.6 6.8l5.8 3.2-5.8 3.2Z" fill="currentColor" stroke="none"/>'
   };
 
   ns.renderIcon = function renderIcon(name, size = 16) {

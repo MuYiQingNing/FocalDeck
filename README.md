@@ -67,7 +67,7 @@
 ├── manifest.json                 # MV3 清单（v2.1.0，ES Module Service Worker）
 ├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 项目说明文档
-├── assets/                       # 原创光学取景器矢量 Logo 与 16/32/48/128 PNG 图标
+├── assets/                       # 极简无外框影院光圈播放 Logo 与 16/32/48/128 PNG 图标
 ├── _locales/                     # 原创中英文语言包（en / zh_CN）
 └── src/
     ├── shared/
@@ -98,7 +98,7 @@
 ## 权限与隐私
 
 - **纯本地零遥测**：本扩展不连接任何远程服务器，不收集或上传任何浏览数据与个人信息。
-- **最小权限范围**：仅在普通 `http://` 与 `https://` 网页启用（自动排除 `chrome://` 与 Chrome 应用商店页）；全部注入式 UI 封装于独立 Shadow DOM 中，`web_accessible_resources` 仅暴露 `src/content/isolation.css`。
+- **最小权限范围**：仅在普通 `http://` 与 `https://` 网页启用（自动排除 `chrome://` 与 Chrome 应用商店页）；全部注入式 UI 封装于独立 Shadow DOM 中，`web_accessible_resources` 仅暴露 `src/content/isolation.css` 与弹窗任务栏高分图标资源 `assets/icon-*.png`。
 
 ---
 
