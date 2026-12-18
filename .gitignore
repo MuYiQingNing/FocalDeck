@@ -1,0 +1,21 @@
+# 进度、设计文档与归档（不纳入版本追踪）
+doc/
+
+# 日志与调试输出
+LOG.txt
+*.log
+
+# 扩展打包产物与私钥
+*.zip
+*.crx
+*.pem
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

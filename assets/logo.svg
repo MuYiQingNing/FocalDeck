@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="obsidian" cx="35%" cy="25%" r="80%">
+      <stop offset="0%" stop-color="#27272F"/>
+      <stop offset="60%" stop-color="#14141B"/>
+      <stop offset="100%" stop-color="#09090D"/>
+    </radialGradient>
+    <linearGradient id="crimson" x1="22" y1="22" x2="106" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB7185"/>
+      <stop offset="50%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#BE123C"/>
+    </linearGradient>
+    <linearGradient id="coreGlow" x1="46" y1="42" x2="82" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE4E6"/>
+      <stop offset="45%" stop-color="#FB7185"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <filter id="prismShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#E11D48" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle obsidian housing -->
+  <rect x="6" y="6" width="116" height="116" rx="30" fill="url(#obsidian)"/>
+  <rect x="7.5" y="7.5" width="113" height="113" rx="28.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2"/>
+
+  <!-- Subtle optical calibration ring -->
+  <circle cx="64" cy="64" r="39" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2" stroke-dasharray="4 6"/>
+
+  <!-- Four cinema viewfinder brackets (completely distinct from overlapping windows) -->
+  <g fill="none" stroke="url(#crimson)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M27 46V31a4 4 0 0 1 4-4h15"/>
+    <path d="M82 27h15a4 4 0 0 1 4 4v15"/>
+    <path d="M101 82v15a4 4 0 0 1-4 4H82"/>
+    <path d="M46 101H31a4 4 0 0 1-4-4V82"/>
+  </g>
+
+  <!-- Central focal cinema lens core -->
+  <g filter="url(#prismShadow)">
+    <rect x="44" y="44" width="40" height="40" rx="12" transform="rotate(45 64 64)" fill="url(#coreGlow)"/>
+    <path d="M59 55.5L73.5 64L59 72.5Z" fill="#09090D"/>
+  </g>
+</svg>
