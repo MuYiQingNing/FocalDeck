@@ -1,5 +1,5 @@
 {
-  "extName": { "message": "FocalDeck 焦境" },
+  "extName": { "message": "FocalDeck 浮影" },
   "extDesc": { "message": "将网页中的视频、内嵌播放器或任意元素隔离到纯净悬浮视台，专注观看与多任务并行" },
   "statusReady": { "message": "就绪" },
   "statusPicking": { "message": "取景中" },
@@ -53,8 +53,8 @@
   "tipDeleteArea": { "message": "删除该条记录" },
   "savedEmptyTitle": { "message": "本页尚无已存视台" },
   "savedEmptySub": { "message": "你在当前网页分离过的元素会保存在这里，下次可一键开启。" },
-  "noticeReload": { "message": "请刷新当前页面以激活 FocalDeck 焦境。" },
-  "noticeUnsupported": { "message": "FocalDeck 焦境仅支持在普通 HTTP/HTTPS 网页上使用。" },
+  "noticeReload": { "message": "请刷新当前页面以激活 FocalDeck 浮影。" },
+  "noticeUnsupported": { "message": "FocalDeck 浮影仅支持在普通 HTTP/HTTPS 网页上使用。" },
   "badgeLaunchStage": { "message": "在 FocalDeck 视台中打开" },
   "panelRestore": { "message": "返回主窗口" },
   "panelReturnShort": { "message": "返回" },
@@ -93,7 +93,7 @@
   "filterRotate": { "message": "旋转" },
   "filterZoom": { "message": "缩放" },
   "bookmarkFolderName": { "message": "FocalDeck 视台收藏" },
-  "cmdPickDesc": { "message": "进入 FocalDeck 焦境取景模式" },
+  "cmdPickDesc": { "message": "进入 FocalDeck 浮影取景模式" },
   "cmdFullTabDesc": { "message": "在 FocalDeck 视台中打开整个标签页" },
   "cmdRestoreDesc": { "message": "将当前 FocalDeck 视台还原回主窗口" }
 }

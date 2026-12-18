@@ -1,4 +1,4 @@
-# FocalDeck · 焦境视台
+# FocalDeck · 浮影
 
 <p align="center">
   <img src="assets/logo.svg" width="88" height="88" alt="FocalDeck Logo">
